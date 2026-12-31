@@ -10,6 +10,12 @@ function parseString(
   return raw.trim();
 }
 
+function parseOptionalString(env: Record<string, string | undefined>, key: string): string | null {
+  const raw = env[key];
+  if (raw === undefined || raw.trim() === '') return null;
+  return raw.trim();
+}
+
 function parseIntInRange(
   env: Record<string, string | undefined>,
   key: string,
@@ -70,5 +76,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     serverName: parseString(env, 'SERVER_NAME', 'dahdor SMP'),
     fallbackEdition: parseString(env, 'FALLBACK_EDITION', 'Java 26.4.1'),
     maxSseClients: parseIntInRange(env, 'MAX_SSE_CLIENTS', 256, 1, 4_096),
+    modsDir: parseOptionalString(env, 'MODS_DIR'),
   };
 }

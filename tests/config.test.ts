@@ -17,6 +17,7 @@ describe('loadConfig', () => {
     expect(cfg.serverName).toBe('dahdor SMP');
     expect(cfg.fallbackEdition).toBe('Java 26.4.1');
     expect(cfg.maxSseClients).toBe(256);
+    expect(cfg.modsDir).toBeNull();
   });
 
   test('parses valid overrides', () => {
@@ -33,6 +34,7 @@ describe('loadConfig', () => {
       SERVER_NAME: 'Test SMP',
       FALLBACK_EDITION: 'Java 1.21.5',
       MAX_SSE_CLIENTS: '128',
+      MODS_DIR: '  /srv/mc/mods  ',
     });
 
     expect(cfg.listenHost).toBe('0.0.0.0');
@@ -42,6 +44,8 @@ describe('loadConfig', () => {
     expect(cfg.probeIntervalMs).toBe(5000);
     expect(cfg.probeTimeoutMs).toBe(1000);
     expect(cfg.maxSseClients).toBe(128);
+    expect(cfg.modsDir).toBe('/srv/mc/mods');
+    expect(loadConfig({ MODS_DIR: '   ' }).modsDir).toBeNull();
   });
 
   test('rejects invalid ports, timeout > interval, and non-http discord URLs', () => {

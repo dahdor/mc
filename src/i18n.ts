@@ -50,6 +50,14 @@ export interface CopyDict {
   barDegraded: string;
   barOutage: string;
   barNoData: string;
+  modsTitle: string;
+  modsRecommended: string;
+  modsManual: string;
+  modsPrismNote: string;
+  modsManualNotePrefix: string;
+  modsDownloadMrpack: string;
+  modsDownloadZip: string;
+  modsUnavailable: string;
 }
 
 export const COPY: Record<Lang, CopyDict> = {
@@ -103,6 +111,14 @@ export const COPY: Record<Lang, CopyDict> = {
     barDegraded: 'Degraded',
     barOutage: 'Outage',
     barNoData: 'No data',
+    modsTitle: 'Mods — dahdor SMP',
+    modsRecommended: 'Recommended',
+    modsManual: 'Manual',
+    modsPrismNote: 'Import directly in Prism or Modrinth.',
+    modsManualNotePrefix: 'Extract into .minecraft/mods/',
+    modsDownloadMrpack: 'Download .mrpack',
+    modsDownloadZip: 'Download .zip',
+    modsUnavailable: 'Unavailable',
   },
   es: {
     landingTitle: 'dahdor SMP — Servidor de Minecraft',
@@ -154,6 +170,14 @@ export const COPY: Record<Lang, CopyDict> = {
     barDegraded: 'Degradado',
     barOutage: 'Caída',
     barNoData: 'Sin datos',
+    modsTitle: 'Mods — dahdor SMP',
+    modsRecommended: 'Recomendado',
+    modsManual: 'Manual',
+    modsPrismNote: 'Impórtalo directo en Prism o Modrinth.',
+    modsManualNotePrefix: 'Extráelo en .minecraft/mods/',
+    modsDownloadMrpack: 'Descargar .mrpack',
+    modsDownloadZip: 'Descargar .zip',
+    modsUnavailable: 'No disponible',
   },
 };
 

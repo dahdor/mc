@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { loadConfig } from '../src/config.ts';
 import { runSelfCheck } from '../src/index.ts';
@@ -98,6 +101,7 @@ describe('HTTP routes, privacy, i18n, and SSE', () => {
       expect(enHome).toContain('Server Status');
       expect(enHome).toContain('5 / 40 players');
       expect(enHome).toContain('<noscript><meta http-equiv="refresh" content="30"></noscript>');
+      expect(enHome).not.toContain('/mods');
       assertNoPrivacyLeaks(enHome, enHomeRes.headers);
 
       // 2. Spanish landing via Accept-Language
@@ -133,6 +137,7 @@ describe('HTTP routes, privacy, i18n, and SSE', () => {
       expect(enStatus).toContain('Relay ↔ Server');
       expect(enStatus).toContain('All Systems Operational');
       expect(enStatus.match(/role="listitem"/g)?.length).toBe(48);
+      expect(enStatus).not.toContain('/mods');
       assertNoPrivacyLeaks(enStatus, enStatusRes.headers);
 
       // 5. Outage state copy check (EN + ES)
@@ -416,6 +421,155 @@ describe('HTTP routes, privacy, i18n, and SSE', () => {
       poller.stop();
       handle.stop();
       store.close();
+    }
+  });
+
+  test('serves unlisted /mods page and safe /mods/files/* downloads', async () => {
+    const modsDir = mkdtempSync(join(tmpdir(), 'mc-server-mods-'));
+    const mrpackName = 'dahdor-smp-26.4.1.mrpack';
+    const zipName = 'dahdor-smp-26.4.1-mods.zip';
+    const mrpackPayload = 'mrpack-binary-content-'.repeat(120);
+    const zipPayload = 'zip-binary-content-'.repeat(200);
+    writeFileSync(join(modsDir, mrpackName), mrpackPayload);
+    writeFileSync(join(modsDir, zipName), zipPayload);
+    writeFileSync(join(modsDir, 'ignored.jar'), 'not-served');
+
+    const config = loadConfig({
+      LISTEN_HOST: '127.0.0.1',
+      LISTEN_PORT: '0',
+      MC_HOST: '10.66.0.2',
+      MODS_DIR: modsDir,
+    });
+
+    const store = new StatusStore(':memory:');
+    const poller = new StatusPoller(config, store, {
+      probeJava: () =>
+        Promise.resolve({
+          ok: true,
+          latencyMs: 30,
+          playersOnline: 2,
+          playersMax: 40,
+          version: 'Java 26.4.1',
+        }),
+      probeBedrock: () => Promise.resolve({ ok: true, latencyMs: 35 }),
+    });
+    await poller.probeOnce();
+
+    const handle = startServer({ config, poller });
+    const base = `http://127.0.0.1:${handle.server.port}`;
+
+    try {
+      // 1. EN /mods page
+      const enRes = await fetch(`${base}/mods`, {
+        headers: { 'Accept-Language': 'en-US,en;q=0.9' },
+      });
+      const enHtml = await enRes.text();
+      expect(enRes.status).toBe(200);
+      expect(enRes.headers.get('content-type')).toContain('text/html');
+      expect(enRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+      expect(enRes.headers.get('cache-control')).toBe('no-store');
+      expect(enRes.headers.get('vary')).toBe('Accept-Language');
+      expect(enRes.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(enRes.headers.get('x-frame-options')).toBe('DENY');
+      expect(enRes.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(enHtml).toContain('<html lang="en">');
+      expect(enHtml).toContain('<meta name="robots" content="noindex, nofollow">');
+      expect(enHtml).toContain('Fabric 26.4.1');
+      expect(enHtml).toContain('Prism / Modrinth');
+      expect(enHtml).toContain('Recommended');
+      expect(enHtml).toContain('Import directly in Prism or Modrinth.');
+      expect(enHtml).toContain('Download .mrpack');
+      expect(enHtml).toContain('SKLauncher / Official');
+      expect(enHtml).toContain('Extract into .minecraft/mods/ (Fabric 26.4.1).');
+      expect(enHtml).toContain('Download .zip');
+      expect(enHtml).toContain(`/mods/files/${mrpackName}`);
+      expect(enHtml).toContain(`/mods/files/${zipName}`);
+      expect(enHtml).toContain('Sodium');
+      expect(enHtml).toContain('Distant Horizons');
+      assertNoPrivacyLeaks(enHtml, enRes.headers);
+
+      // 2. ES /mods via Accept-Language and ?lang=es override
+      const esRes = await fetch(`${base}/mods`, {
+        headers: { 'Accept-Language': 'es-VE,es;q=0.9' },
+      });
+      const esHtml = await esRes.text();
+      expect(esRes.status).toBe(200);
+      expect(esHtml).toContain('<html lang="es">');
+      expect(esHtml).toContain('Recomendado');
+      expect(esHtml).toContain('Impórtalo directo en Prism o Modrinth.');
+      expect(esHtml).toContain('Descargar .mrpack');
+      expect(esHtml).toContain('Extráelo en .minecraft/mods/ (Fabric 26.4.1).');
+      expect(esHtml).toContain('Descargar .zip');
+      assertNoPrivacyLeaks(esHtml, esRes.headers);
+
+      const overrideRes = await fetch(`${base}/mods?lang=es`, {
+        headers: { 'Accept-Language': 'en-US' },
+      });
+      expect(await overrideRes.text()).toContain('<html lang="es">');
+
+      // 3. HEAD /mods
+      const headMods = await fetch(`${base}/mods`, { method: 'HEAD' });
+      expect(headMods.status).toBe(200);
+      expect(headMods.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+      expect(await headMods.text()).toBe('');
+
+      // 4. GET and HEAD /mods/files/<name>
+      const fileRes = await fetch(`${base}/mods/files/${mrpackName}`);
+      expect(fileRes.status).toBe(200);
+      expect(fileRes.headers.get('content-disposition')).toBe(
+        `attachment; filename="${mrpackName}"`,
+      );
+      expect(fileRes.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(fileRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+      expect(fileRes.headers.get('cache-control')).toBe('public, max-age=300');
+      expect(await fileRes.text()).toBe(mrpackPayload);
+
+      const headFile = await fetch(`${base}/mods/files/${zipName}`, { method: 'HEAD' });
+      expect(headFile.status).toBe(200);
+      expect(headFile.headers.get('content-disposition')).toBe(`attachment; filename="${zipName}"`);
+      expect(headFile.headers.get('content-length')).toBe(String(Buffer.byteLength(zipPayload)));
+      expect(await headFile.text()).toBe('');
+
+      // 5. Reject traversal, unsafe names, and non-modpack extensions
+      const badPaths = [
+        '/mods/files/',
+        '/mods/files/../secret.zip',
+        '/mods/files/%2e%2e%2fsecret.zip',
+        '/mods/files/%2e%2e/secret.zip',
+        '/mods/files/ignored.jar',
+        '/mods/files/missing.zip',
+        '/mods/files/%E0%A4%A.zip',
+      ];
+      for (const badPath of badPaths) {
+        const res = await fetch(`${base}${badPath}`);
+        expect(res.status).toBe(404);
+        expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+        expect(res.headers.get('cache-control')).toBe('no-store');
+      }
+
+      // 6. Unconfigured MODS_DIR renders disabled fallback cleanly
+      const emptyHandler = createAppHandler({
+        config: loadConfig({ LISTEN_HOST: '127.0.0.1', LISTEN_PORT: '0' }),
+        poller,
+      });
+      const emptyModsEn = await emptyHandler
+        .fetch(new Request('http://127.0.0.1/mods?lang=en'))
+        .text();
+      expect(emptyModsEn).toContain('Unavailable');
+      expect(emptyModsEn).toContain('disabled');
+      const emptyModsEs = await emptyHandler
+        .fetch(new Request('http://127.0.0.1/mods?lang=es'))
+        .text();
+      expect(emptyModsEs).toContain('No disponible');
+      const missingFileRes = emptyHandler.fetch(
+        new Request(`http://127.0.0.1/mods/files/${mrpackName}`),
+      );
+      expect(missingFileRes.status).toBe(404);
+    } finally {
+      poller.stop();
+      handle.stop();
+      store.close();
+      rmSync(modsDir, { recursive: true, force: true });
     }
   });
 

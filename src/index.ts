@@ -9,7 +9,7 @@ import {
   framePacket,
   parseStatusResponsePacket,
 } from './probe/java.ts';
-import { FAVICON_SVG, renderLandingHtml, renderStatusHtml } from './render.ts';
+import { FAVICON_SVG, renderLandingHtml, renderModsPage, renderStatusHtml } from './render.ts';
 import { startServer } from './server.ts';
 import { StatusStore } from './store.ts';
 import type { Lang } from './types.ts';
@@ -84,7 +84,8 @@ export function runSelfCheck(env: Record<string, string | undefined> = process.e
     for (const lang of langs) {
       const landing = renderLandingHtml(status, config, lang);
       const statusHtml = renderStatusHtml(status, config, lang, now);
-      for (const body of [landing, statusHtml]) {
+      const modsHtml = renderModsPage(lang, { mrpack: null, zip: null }, config);
+      for (const body of [landing, statusHtml, modsHtml]) {
         if (!body.includes('<!doctype html>')) {
           throw new Error(`Self-check failed: invalid HTML render (${lang})`);
         }
