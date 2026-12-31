@@ -1,0 +1,10 @@
+[fmt]
+printWidth = 100
+singleQuote = true
+semi = true
+sortImports = true
+ignorePatterns = ["dist/"]
+
+[lint]
+typeAware = true
+ignorePatterns = ["dist/"]

@@ -1,0 +1,16 @@
+{
+  "name": "dahdor-mc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "check:self": "bun src/index.ts --check",
+    "build:aot": "bun build src/index.ts --compile --aot --trim --outfile dist/mc-linux-x64",
+    "verify": "bun fmt --check && bun lint --max-warnings=0 && bun check && bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0"
+  }
+}
