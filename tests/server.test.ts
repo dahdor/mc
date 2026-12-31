@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { loadConfig } from '../src/config.ts';
 import { runSelfCheck } from '../src/index.ts';
 import { StatusPoller } from '../src/poller.ts';
-import { startServer } from '../src/server.ts';
+import { createAppHandler, startServer } from '../src/server.ts';
 import { StatusStore } from '../src/store.ts';
 import type { BedrockProbeResult, JavaProbeResult } from '../src/types.ts';
 
@@ -271,6 +271,147 @@ describe('HTTP routes, privacy, i18n, and SSE', () => {
       await Bun.sleep(50);
       expect(handle.activeSseClients()).toBe(0);
       expect(poller.subscriberCount()).toBe(0);
+    } finally {
+      poller.stop();
+      handle.stop();
+      store.close();
+    }
+  });
+
+  test('cleans up aborted-signal SSE requests and evicts stalled slow readers', async () => {
+    const config = loadConfig({
+      LISTEN_HOST: '127.0.0.1',
+      LISTEN_PORT: '0',
+      MAX_SSE_CLIENTS: '4',
+    });
+
+    const store = new StatusStore(':memory:');
+    const poller = new StatusPoller(config, store, {
+      probeJava: () =>
+        Promise.resolve({
+          ok: true,
+          latencyMs: 25,
+          playersOnline: 1,
+          playersMax: 20,
+          version: 'Java 26.4.1',
+        }),
+      probeBedrock: () => Promise.resolve({ ok: true, latencyMs: 30 }),
+    });
+    await poller.probeOnce();
+
+    const handler = createAppHandler({ config, poller, heartbeatMs: 5 });
+
+    try {
+      // 1. Pre-aborted signal must clean up immediately without leaking subscribers or timers
+      const preAborted = new AbortController();
+      preAborted.abort();
+      const abortedRes = handler.fetch(
+        new Request('http://127.0.0.1/status/events', { signal: preAborted.signal }),
+      );
+      expect(abortedRes.status).toBe(200);
+      expect(handler.activeSseClients()).toBe(0);
+      expect(poller.subscriberCount()).toBe(0);
+      const abortedRead = await abortedRes.body!.getReader().read();
+      expect(abortedRead.done).toBe(true);
+
+      // 2. Slow reader that never consumes chunks gets evicted once backlog exceeds limit
+      const stalledRes = handler.fetch(new Request('http://127.0.0.1/status/events'));
+      expect(stalledRes.status).toBe(200);
+      expect(handler.activeSseClients()).toBe(1);
+      expect(poller.subscriberCount()).toBe(1);
+
+      const deadline = Date.now() + 1500;
+      while (handler.activeSseClients() > 0 && Date.now() < deadline) {
+        await Bun.sleep(15);
+      }
+
+      expect(handler.activeSseClients()).toBe(0);
+      expect(poller.subscriberCount()).toBe(0);
+    } finally {
+      handler.closeAllSse();
+      poller.stop();
+      store.close();
+    }
+  });
+
+  test('returns sanitized 400 for malformed URL/Host and sanitized 500 on unexpected error', async () => {
+    const config = loadConfig({
+      LISTEN_HOST: '127.0.0.1',
+      LISTEN_PORT: '0',
+    });
+
+    const store = new StatusStore(':memory:');
+    const poller = new StatusPoller(config, store, {
+      probeJava: () =>
+        Promise.resolve({
+          ok: true,
+          latencyMs: 25,
+          playersOnline: 1,
+          playersMax: 20,
+          version: 'Java 26.4.1',
+        }),
+      probeBedrock: () => Promise.resolve({ ok: true, latencyMs: 30 }),
+    });
+    await poller.probeOnce();
+
+    const handler = createAppHandler({ config, poller });
+    const malformedReq = {
+      method: 'GET',
+      url: 'http://[::1',
+      headers: new Headers(),
+      signal: new AbortController().signal,
+    } as unknown as Request;
+    const badUrlRes = handler.fetch(malformedReq);
+    expect(badUrlRes.status).toBe(400);
+    expect(badUrlRes.headers.get('cache-control')).toBe('no-store');
+    expect(badUrlRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(badUrlRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(badUrlRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(await badUrlRes.text()).toBe('Bad Request\n');
+
+    // End-to-end malformed Host header over raw TCP + sanitized 500 error() handler
+    const throwingPoller = Object.create(poller) as StatusPoller;
+    throwingPoller.getLatest = () => {
+      throw new Error('secret-internal-boom-marker');
+    };
+
+    const handle = startServer({ config, poller: throwingPoller });
+    const port = handle.server.port!;
+    try {
+      const rawResponse = await new Promise<string>((resolve, reject) => {
+        let received = '';
+        void Bun.connect({
+          hostname: '127.0.0.1',
+          port,
+          socket: {
+            open(socket) {
+              socket.write(
+                'GET /healthz HTTP/1.1\r\nHost: bad host:invalid\r\nConnection: close\r\n\r\n',
+              );
+            },
+            data(_socket, chunk) {
+              received += new TextDecoder().decode(chunk);
+            },
+            close() {
+              resolve(received);
+            },
+            error(_socket, err) {
+              reject(err);
+            },
+          },
+        }).catch(reject);
+      });
+      expect(rawResponse).toContain('400');
+
+      const errRes = await fetch(`http://127.0.0.1:${port}/`);
+      const errBody = await errRes.text();
+      expect(errRes.status).toBe(500);
+      expect(errRes.headers.get('cache-control')).toBe('no-store');
+      expect(errRes.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(errRes.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(errRes.headers.get('x-frame-options')).toBe('DENY');
+      expect(errBody).toBe('Internal Server Error\n');
+      expect(errBody).not.toContain('secret-internal-boom-marker');
     } finally {
       poller.stop();
       handle.stop();

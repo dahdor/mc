@@ -118,7 +118,10 @@ function asNonNegativeInt(value: unknown): number | null {
   return Math.floor(value);
 }
 
-export function parseStatusResponsePacket(buf: Uint8Array): ParsedSlpResponse | null {
+export function parseStatusResponsePacket(
+  buf: Uint8Array,
+  forbiddenHost?: string,
+): ParsedSlpResponse | null {
   const outerLen = decodeVarInt(buf, 0);
   if (!outerLen) return null;
   if (outerLen.value <= 0 || outerLen.value > MAX_RESPONSE_BYTES) {
@@ -166,7 +169,7 @@ export function parseStatusResponsePacket(buf: Uint8Array): ParsedSlpResponse | 
   return {
     playersOnline,
     playersMax,
-    version: sanitizeVersion(rawVersion),
+    version: sanitizeVersion(rawVersion, forbiddenHost),
   };
 }
 
@@ -236,7 +239,7 @@ export function probeJava(host: string, port: number, timeoutMs: number): Promis
           }
           buffer = concatBytes(buffer, chunk);
           try {
-            const parsed = parseStatusResponsePacket(buffer);
+            const parsed = parseStatusResponsePacket(buffer, host);
             if (parsed) {
               const latencyMs = Math.max(0, Math.round(performance.now() - sentAt));
               finish(
@@ -245,7 +248,7 @@ export function probeJava(host: string, port: number, timeoutMs: number): Promis
                   latencyMs,
                   playersOnline: parsed.playersOnline,
                   playersMax: parsed.playersMax,
-                  version: sanitizeVersion(parsed.version, host),
+                  version: parsed.version,
                 },
                 true,
               );

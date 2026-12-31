@@ -108,11 +108,20 @@ export function createAppHandler(options: HandlerOptions): AppHandler {
           }
         };
 
+        if (req.signal.aborted) {
+          cleanup();
+          return;
+        }
+
         activeCleanups.add(cleanup);
         req.signal.addEventListener('abort', onAbort, { once: true });
 
         const enqueue = (chunk: Uint8Array): void => {
           if (closed) return;
+          if (controller.desiredSize !== null && controller.desiredSize <= -16) {
+            cleanup();
+            return;
+          }
           try {
             controller.enqueue(chunk);
           } catch {
@@ -121,6 +130,7 @@ export function createAppHandler(options: HandlerOptions): AppHandler {
         };
 
         enqueue(encodeSseEvent(poller.getLatestJson()));
+        if (closed) return;
 
         unsubscribe = poller.subscribe((_status, payloadJson) => {
           enqueue(encodeSseEvent(payloadJson));
@@ -161,7 +171,19 @@ export function createAppHandler(options: HandlerOptions): AppHandler {
     }
 
     const headOnly = method === 'HEAD';
-    const url = new URL(req.url);
+    let url: URL;
+    try {
+      url = new URL(req.url);
+    } catch {
+      return new Response(headOnly ? null : 'Bad Request\n', {
+        status: 400,
+        headers: {
+          ...BASE_SECURITY_HEADERS,
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
     const path = url.pathname;
 
     if (path === '/') {
@@ -248,6 +270,16 @@ export function startServer(options: HandlerOptions): ServerHandle {
     port: options.config.listenPort,
     idleTimeout: 60,
     fetch: handler.fetch,
+    error() {
+      return new Response('Internal Server Error\n', {
+        status: 500,
+        headers: {
+          ...BASE_SECURITY_HEADERS,
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      });
+    },
   });
 
   return {

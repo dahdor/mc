@@ -126,6 +126,32 @@ describe('Java SLP codec & probe', () => {
     const full = buildSlpResponsePacket({ players: { online: 1, max: 10 } });
     expect(parseStatusResponsePacket(full.subarray(0, 4))).toBeNull();
   });
+
+  test('parseStatusResponsePacket redacts >32-char and boundary-spanning forbiddenHost before truncation', () => {
+    const longHost = 'very-long-private-minecraft-backend-hostname.internal';
+    expect(longHost.length).toBeGreaterThan(32);
+
+    const longHostPacket = buildSlpResponsePacket({
+      version: { name: `Paper 1.21.4 ${longHost}`, protocol: 769 },
+      players: { online: 2, max: 20 },
+    });
+    const parsedLong = parseStatusResponsePacket(longHostPacket, longHost);
+    expect(parsedLong).not.toBeNull();
+    expect(parsedLong?.version).toBeNull();
+
+    const boundaryHost = 'secret-backend.example.internal';
+    const boundaryVersion = `Paper 1.21.4 hosted on ${boundaryHost}`;
+    expect(boundaryVersion.indexOf(boundaryHost)).toBeLessThan(32);
+    expect(boundaryVersion.indexOf(boundaryHost) + boundaryHost.length).toBeGreaterThan(32);
+
+    const boundaryPacket = buildSlpResponsePacket({
+      version: { name: boundaryVersion, protocol: 769 },
+      players: { online: 3, max: 20 },
+    });
+    const parsedBoundary = parseStatusResponsePacket(boundaryPacket, boundaryHost);
+    expect(parsedBoundary).not.toBeNull();
+    expect(parsedBoundary?.version).toBeNull();
+  });
 });
 
 describe('Bedrock RakNet codec & probe', () => {
@@ -138,19 +164,24 @@ describe('Bedrock RakNet codec & probe', () => {
     const motd = new TextEncoder().encode('MCPE;dahdor SMP;766;1.21.50;5;40;12345;World;Survival;');
     const pong = new Uint8Array(35 + motd.length);
     pong[0] = 0x1c;
+    new DataView(pong.buffer).setBigInt64(1, 42n, false);
     pong.set(RAKNET_MAGIC, 17);
     new DataView(pong.buffer).setUint16(33, motd.length, false);
     pong.set(motd, 35);
 
     expect(parseRakNetPong(pong)).toBe(true);
+    expect(parseRakNetPong(pong, 42n)).toBe(true);
+    expect(parseRakNetPong(pong, 99n)).toBe(false);
     expect(parseRakNetPong(pong.subarray(0, 20))).toBe(false);
+    // Truncated pong: declared strLen exceeds remaining buffer length
+    expect(parseRakNetPong(pong.subarray(0, pong.length - 1), 42n)).toBe(false);
 
     const badMagic = new Uint8Array(pong);
     badMagic[17] = 0xff;
-    expect(parseRakNetPong(badMagic)).toBe(false);
+    expect(parseRakNetPong(badMagic, 42n)).toBe(false);
   });
 
-  test('probes a real local UDP mock Bedrock server', async () => {
+  test('probes a real local UDP mock Bedrock server via IP and resolved hostname', async () => {
     const serverSocket = await Bun.udpSocket({
       hostname: '127.0.0.1',
       port: 0,
@@ -174,10 +205,50 @@ describe('Bedrock RakNet codec & probe', () => {
     });
 
     try {
-      const res = await probeBedrock('127.0.0.1', serverSocket.port, 1500);
-      expect(res.ok).toBe(true);
-      expect(res.latencyMs).not.toBeNull();
-      expect(res.latencyMs!).toBeGreaterThanOrEqual(0);
+      const ipRes = await probeBedrock('127.0.0.1', serverSocket.port, 1500);
+      expect(ipRes.ok).toBe(true);
+      expect(ipRes.latencyMs).not.toBeNull();
+      expect(ipRes.latencyMs!).toBeGreaterThanOrEqual(0);
+
+      const hostRes = await probeBedrock('localhost', serverSocket.port, 1500);
+      expect(hostRes.ok).toBe(true);
+      expect(hostRes.latencyMs).not.toBeNull();
+      expect(hostRes.latencyMs!).toBeGreaterThanOrEqual(0);
+    } finally {
+      serverSocket.close();
+    }
+  });
+
+  test('rejects Bedrock pong with mismatched ping timestamp', async () => {
+    const serverSocket = await Bun.udpSocket({
+      hostname: '127.0.0.1',
+      port: 0,
+      socket: {
+        data(socket, buf, port, addr) {
+          const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+          if (bytes.length === 33 && bytes[0] === 0x01) {
+            const motd = new TextEncoder().encode('MCPE;Geyser;766;1.21.50;5;40;999;SMP;Survival;');
+            const pong = new Uint8Array(35 + motd.length);
+            pong[0] = 0x1c;
+            const sentTs = new DataView(
+              bytes.buffer,
+              bytes.byteOffset,
+              bytes.byteLength,
+            ).getBigInt64(1, false);
+            new DataView(pong.buffer).setBigInt64(1, sentTs + 1n, false);
+            pong.set(RAKNET_MAGIC, 17);
+            new DataView(pong.buffer).setUint16(33, motd.length, false);
+            pong.set(motd, 35);
+            socket.send(pong, port, addr);
+          }
+        },
+      },
+    });
+
+    try {
+      const res = await probeBedrock('127.0.0.1', serverSocket.port, 150);
+      expect(res.ok).toBe(false);
+      expect(res.latencyMs).toBeNull();
     } finally {
       serverSocket.close();
     }
