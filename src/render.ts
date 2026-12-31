@@ -1,12 +1,15 @@
 import { COPY, formatMinutesAgo, formatOutageSubnote, formatUpdatedAgo } from './i18n.ts';
+import { formatBytes } from './mods.ts';
 import { BUCKET_MS } from './store.ts';
-import type { AppConfig, Lang, PublicStatus, UptimeBucket } from './types.ts';
+import type { AppConfig, Lang, ModArtifacts, PublicStatus, UptimeBucket } from './types.ts';
 
 export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none"><rect width="64" height="64" rx="14" fill="#0E0E10"/><defs><clipPath id="fv-top"><path d="M 0,0 L 264,0 L 264,71.3 Q 132,90.8 0,98.3 Z"/></clipPath><clipPath id="fv-bot"><path d="M 0,105.0 Q 132,99.0 264,81.0 L 264,154 L 0,154 Z"/></clipPath></defs><g transform="translate(7.2, 15.1) scale(0.202)"><g clip-path="url(#fv-top)"><g transform="translate(4.6, -0.45)"><path d="M 52,20 L 68.5,20 L 68.5,126 L 52.5,126 L 52.5,116.5 C 46.5,123.8 38.2,127.5 28.5,127.5 C 12.2,127.5 0,113.2 0,92 C 0,70.8 12.2,56.5 28.5,56.5 C 38.2,56.5 46.5,60.2 52,67.5 Z M 52,92 C 52,79.2 43.8,71.5 32.5,71.5 C 21.8,71.5 16.5,79.8 16.5,92 C 16.5,104.2 21.8,112.5 32.5,112.5 C 43.8,112.5 52,104.8 52,92 Z" transform="translate(22, 0)" fill="#F4F2EE" fill-rule="evenodd"/><path d="M 52,20 L 68.5,20 L 68.5,126 L 52.5,126 L 52.5,116.5 C 46.5,123.8 38.2,127.5 28.5,127.5 C 12.2,127.5 0,113.2 0,92 C 0,70.8 12.2,56.5 28.5,56.5 C 38.2,56.5 46.5,60.2 52,67.5 Z M 52,92 C 52,79.2 43.8,71.5 32.5,71.5 C 21.8,71.5 16.5,79.8 16.5,92 C 16.5,104.2 21.8,112.5 32.5,112.5 C 43.8,112.5 52,104.8 52,92 Z" transform="translate(100, 0)" fill="#F4F2EE" fill-rule="evenodd"/><path d="M 0,58 L 16,58 L 16,69.5 C 20.5,60.8 28.2,56.5 38.5,56.5 C 42.2,56.5 45.2,57.1 47.5,58.0 L 43.2,73.5 C 40.6,72.6 38.2,72.2 35.4,72.2 C 24.8,72.2 16.5,79.4 16.5,93.5 L 16.5,126 L 0,126 Z" transform="translate(180, 0)" fill="#F4F2EE"/></g></g><g clip-path="url(#fv-bot)"><path d="M 52,20 L 68.5,20 L 68.5,126 L 52.5,126 L 52.5,116.5 C 46.5,123.8 38.2,127.5 28.5,127.5 C 12.2,127.5 0,113.2 0,92 C 0,70.8 12.2,56.5 28.5,56.5 C 38.2,56.5 46.5,60.2 52,67.5 Z M 52,92 C 52,79.2 43.8,71.5 32.5,71.5 C 21.8,71.5 16.5,79.8 16.5,92 C 16.5,104.2 21.8,112.5 32.5,112.5 C 43.8,112.5 52,104.8 52,92 Z" transform="translate(22, 0)" fill="#F4F2EE" fill-rule="evenodd"/><path d="M 52,20 L 68.5,20 L 68.5,126 L 52.5,126 L 52.5,116.5 C 46.5,123.8 38.2,127.5 28.5,127.5 C 12.2,127.5 0,113.2 0,92 C 0,70.8 12.2,56.5 28.5,56.5 C 38.2,56.5 46.5,60.2 52,67.5 Z M 52,92 C 52,79.2 43.8,71.5 32.5,71.5 C 21.8,71.5 16.5,79.8 16.5,92 C 16.5,104.2 21.8,112.5 32.5,112.5 C 43.8,112.5 52,104.8 52,92 Z" transform="translate(100, 0)" fill="#F4F2EE" fill-rule="evenodd"/><path d="M 0,58 L 16,58 L 16,69.5 C 20.5,60.8 28.2,56.5 38.5,56.5 C 42.2,56.5 45.2,57.1 47.5,58.0 L 43.2,73.5 C 40.6,72.6 38.2,72.2 35.4,72.2 C 24.8,72.2 16.5,79.4 16.5,93.5 L 16.5,126 L 0,126 Z" transform="translate(180, 0)" fill="#F4F2EE"/></g><path d="M 8.00,103.43 Q 120.00,96.76 232.00,81.45 L 254.00,73.80 L 232.00,85.69 Q 120.00,99.73 8.00,105.13 Z" fill="#C8102E"/></g></svg>`;
 
 const DDR_MARK_BASE = `<defs><g id="ddr-g"><path d="M52 20H68.5V126H52.5V116.5C46.5 123.8 38.2 127.5 28.5 127.5 12.2 127.5 0 113.2 0 92 0 70.8 12.2 56.5 28.5 56.5 38.2 56.5 46.5 60.2 52 67.5ZM52 92C52 79.2 43.8 71.5 32.5 71.5 21.8 71.5 16.5 79.8 16.5 92 16.5 104.2 21.8 112.5 32.5 112.5 43.8 112.5 52 104.8 52 92Z" transform="translate(22 0)" fill="#F4F2EE" fill-rule="evenodd"/><path d="M52 20H68.5V126H52.5V116.5C46.5 123.8 38.2 127.5 28.5 127.5 12.2 127.5 0 113.2 0 92 0 70.8 12.2 56.5 28.5 56.5 38.2 56.5 46.5 60.2 52 67.5ZM52 92C52 79.2 43.8 71.5 32.5 71.5 21.8 71.5 16.5 79.8 16.5 92 16.5 104.2 21.8 112.5 32.5 112.5 43.8 112.5 52 104.8 52 92Z" transform="translate(100 0)" fill="#F4F2EE" fill-rule="evenodd"/><path d="M0 58H16V69.5C20.5 60.8 28.2 56.5 38.5 56.5 42.2 56.5 45.2 57.1 47.5 58L43.2 73.5C40.6 72.6 38.2 72.2 35.4 72.2 24.8 72.2 16.5 79.4 16.5 93.5V126H0Z" transform="translate(180 0)" fill="#F4F2EE"/></g><clipPath id="ddr-t"><path d="M0 0H264V71.3Q132 90.8 0 98.3Z"/></clipPath><clipPath id="ddr-b"><path d="M0 105Q132 99 264 81V154H0Z"/></clipPath></defs><g clip-path="url(#ddr-t)"><use href="#ddr-g" transform="translate(4.4 -0.45)"/></g><g clip-path="url(#ddr-b)"><use href="#ddr-g"/></g><path d="M8 103.43Q120 96.76 232 81.45L254 73.8 232 85.69Q120 99.73 8 105.13Z" fill="#C8102E"/>`;
 
 const GLOBE_SVG = `<svg class="globe-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M2.8 12h18.4"/><path d="M12 2.5a14 14 0 0 1 3.6 9.5 14 14 0 0 1-3.6 9.5 14 14 0 0 1-3.6-9.5A14 14 0 0 1 12 2.5z"/></svg>`;
+
+const DOWNLOAD_SVG = `<svg class="dl-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>`;
 
 const SHARED_CSS = `*,*::before,*::after{box-sizing:border-box}
 :root{--ink:#0E0E10;--surf:#151519;--chalk:#F4F2EE;--soft:rgba(244,242,238,.72);--dim:rgba(244,242,238,.46);--line:rgba(244,242,238,.10);--crim:#C8102E;--crim-h:#DC1636;--em:#22C55E;--amb:#F59E0B;--out:#EF4444;--sans:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--mono:ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace}
@@ -121,6 +124,41 @@ const STATUS_CSS = `${SHARED_CSS}
 .up-read{text-align:center;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .up-read--down{color:#F87171}
 @media(max-width:540px){.site-nav{padding:11px 14px;gap:8px}.nav-right{gap:5px}.nav-sep{height:14px;margin:0 1px}.lang-btn{padding:5px 8px;font-size:11px;gap:4px}.live-badge{padding:4px 7px;font-size:10.5px;gap:5px}.nav-back{font-size:11.5px;gap:6px;padding:4px 6px 4px 2px}.status-main{padding:14px 14px 18px;gap:10px}.banner{padding:12px 13px}.banner-title{font-size:15px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.card--wide{grid-column:1/-1}.card{padding:11px 12px}.m-val{font-size:18px}.p-row{padding:8.5px 12px;font-size:12.5px}.p-right{gap:8px}.p-met{min-width:64px;font-size:11px}.up-card{padding:11px 12px}.bars{gap:2px;height:24px}.site-footer{padding:11px 16px;font-size:10.5px}}`;
+
+const MODS_CSS = `${SHARED_CSS}
+.mods-main{width:100%;max-width:680px;margin:auto;padding:38px 24px 48px;display:flex;flex-direction:column;gap:22px}
+.mods-head{display:flex;flex-direction:column;align-items:flex-start}
+.mods-head-top{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;flex-wrap:wrap}
+.mods-title-group{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.mods-title{margin:0;font-size:clamp(32px,5vw,42px);font-weight:700;letter-spacing:-.04em;line-height:1.05}
+.mods-sub{font-family:var(--mono);font-size:12px;color:var(--dim);letter-spacing:.01em}
+.ver-chip{display:inline-flex;align-items:center;padding:5px 10px;border-radius:6px;background:var(--surf);border:1px solid var(--line);font-family:var(--mono);font-size:11.5px;color:var(--soft);letter-spacing:.01em;white-space:nowrap}
+.katana-rule{display:block;margin:12px 0 0;width:76px;height:6px}
+.mods-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.mod-card{background:var(--surf);border:1px solid var(--line);border-radius:10px;padding:18px;display:flex;flex-direction:column;justify-content:space-between;gap:18px;min-width:0}
+.mod-card--rec{border-color:rgba(200,16,46,.34);background:linear-gradient(180deg,rgba(200,16,46,.07) 0%,var(--surf) 72%)}
+.mod-top{display:flex;flex-direction:column;gap:8px}
+.mod-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mod-name{margin:0;font-size:15.5px;font-weight:650;letter-spacing:-.02em;color:var(--chalk)}
+.mod-tag{font-family:var(--mono);font-size:10.5px;font-weight:500;letter-spacing:.03em;padding:3px 8px;border-radius:999px;border:1px solid var(--line);color:var(--soft);background:rgba(244,242,238,.04);white-space:nowrap}
+.mod-tag--rec{border-color:rgba(200,16,46,.42);background:rgba(200,16,46,.16);color:var(--chalk)}
+.mod-note{margin:0;font-size:13px;line-height:1.45;color:var(--soft);min-height:38px}
+.mod-foot{display:flex;flex-direction:column;gap:8px}
+.dl-icon{flex:0 0 auto}
+.btn-primary,.btn-ghost{font-family:var(--sans);font-size:13.5px;letter-spacing:-.01em;padding:10px 14px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;gap:7px;width:100%;text-decoration:none;line-height:1.2}
+.btn-primary{border:1px solid rgba(255,255,255,.14);background:var(--crim);color:var(--chalk);font-weight:600;box-shadow:0 1px 0 rgba(255,255,255,.14) inset,0 6px 20px rgba(200,16,46,.28);transition:background-color .15s ease,transform .15s ease,box-shadow .15s ease}
+.btn-primary:hover{background:var(--crim-h);transform:translateY(-1px);box-shadow:0 1px 0 rgba(255,255,255,.16) inset,0 8px 24px rgba(200,16,46,.36)}
+.btn-ghost{border:1px solid rgba(244,242,238,.16);background:rgba(244,242,238,.04);color:var(--chalk);font-weight:500;transition:background-color .15s ease,border-color .15s ease}
+.btn-ghost:hover{background:rgba(244,242,238,.09);border-color:rgba(244,242,238,.28)}
+.btn-off{opacity:.48;cursor:not-allowed;box-shadow:none;transform:none;pointer-events:none}
+.mod-meta{font-family:var(--mono);font-size:11px;color:var(--dim);display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.mod-file{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.mod-size{flex:0 0 auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+.mods-strip{padding:11px 14px;border-radius:8px;background:rgba(21,21,25,.72);border:1px solid var(--line);font-family:var(--mono);font-size:11px;line-height:1.5;color:var(--dim);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.mods-links{display:inline-flex;align-items:center;gap:12px;flex:0 0 auto}
+.mods-links a{color:var(--soft);text-decoration:none;transition:color .15s ease}
+.mods-links a:hover{color:var(--chalk)}
+@media(max-width:600px){.site-nav{padding:11px 14px;gap:8px}.nav-back{font-size:11.5px;gap:6px;padding:4px 6px 4px 2px}.lang-btn{padding:5px 8px;font-size:11px;gap:4px}.mods-main{padding:24px 16px 32px;gap:16px}.mods-grid{grid-template-columns:1fr}.mod-card{padding:16px;gap:14px}.mod-note{min-height:0}.site-footer{padding:11px 16px;font-size:10.5px}}`;
 
 export function escapeHtml(str: string): string {
   return str
@@ -554,6 +592,123 @@ export function renderStatusHtml(
   <span data-i="em">${escapeHtml(d.externalRelayMonitor)}</span>
 </footer>
 <script>${clientScript}</script>
+</body>
+</html>`;
+}
+
+export function renderModsPage(lang: Lang, artifacts: ModArtifacts, config: AppConfig): string {
+  const d = COPY[lang];
+  const mcVersion = config.fallbackEdition.replace(/^Java\s+/i, '').trim() || '26.4.1';
+  const fabricLabel = `Fabric ${mcVersion}`;
+  const manualNoteEn = `${COPY.en.modsManualNotePrefix} (${fabricLabel}).`;
+  const manualNoteEs = `${COPY.es.modsManualNotePrefix} (${fabricLabel}).`;
+  const manualNote = lang === 'es' ? manualNoteEs : manualNoteEn;
+  const discordHref = escapeHtml(config.discordUrl);
+  const discordLabel = escapeHtml(displayUrl(config.discordUrl));
+
+  const mrpackAction = artifacts.mrpack
+    ? `<a class="btn-primary" href="${escapeHtml(artifacts.mrpack.href)}" download>${DOWNLOAD_SVG}<span data-i="dm">${escapeHtml(d.modsDownloadMrpack)}</span></a>
+      <div class="mod-meta"><span class="mod-file" title="${escapeHtml(artifacts.mrpack.filename)}">${escapeHtml(artifacts.mrpack.filename)}</span><span class="mod-size">${escapeHtml(formatBytes(artifacts.mrpack.sizeBytes))}</span></div>`
+    : `<button type="button" class="btn-primary btn-off" disabled aria-disabled="true"><span data-i="un">${escapeHtml(d.modsUnavailable)}</span></button>
+      <div class="mod-meta"><span class="mod-file">&mdash;</span></div>`;
+
+  const zipAction = artifacts.zip
+    ? `<a class="btn-ghost" href="${escapeHtml(artifacts.zip.href)}" download>${DOWNLOAD_SVG}<span data-i="dz">${escapeHtml(d.modsDownloadZip)}</span></a>
+      <div class="mod-meta"><span class="mod-file" title="${escapeHtml(artifacts.zip.filename)}">${escapeHtml(artifacts.zip.filename)}</span><span class="mod-size">${escapeHtml(formatBytes(artifacts.zip.sizeBytes))}</span></div>`
+    : `<button type="button" class="btn-ghost btn-off" disabled aria-disabled="true"><span data-i="un">${escapeHtml(d.modsUnavailable)}</span></button>
+      <div class="mod-meta"><span class="mod-file">&mdash;</span></div>`;
+
+  const initPayload = safeJsonForScript({ lang });
+  const clientDict = safeJsonForScript({
+    en: {
+      t: COPY.en.modsTitle,
+      ll: COPY.en.langLabel,
+      ns: COPY.en.navStatus,
+      rc: COPY.en.modsRecommended,
+      ml: COPY.en.modsManual,
+      pn: COPY.en.modsPrismNote,
+      mn: manualNoteEn,
+      dm: COPY.en.modsDownloadMrpack,
+      dz: COPY.en.modsDownloadZip,
+      un: COPY.en.modsUnavailable,
+    },
+    es: {
+      t: COPY.es.modsTitle,
+      ll: COPY.es.langLabel,
+      ns: COPY.es.navStatus,
+      rc: COPY.es.modsRecommended,
+      ml: COPY.es.modsManual,
+      pn: COPY.es.modsPrismNote,
+      mn: manualNoteEs,
+      dm: COPY.es.modsDownloadMrpack,
+      dz: COPY.es.modsDownloadZip,
+      un: COPY.es.modsUnavailable,
+    },
+  });
+
+  return `<!doctype html>
+<html lang="${lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>${escapeHtml(d.modsTitle)}</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>${MODS_CSS}</style>
+</head>
+<body>
+<header class="site-nav">
+  <a class="nav-back" href="/"><span aria-hidden="true">&larr;</span><svg class="brand-mark brand-mark--sm" viewBox="6 18 250 112" fill="none" aria-hidden="true">${DDR_MARK_BASE}</svg><span>mc.dahdor.gg</span></a>
+  <div class="nav-right">
+    <button type="button" class="lang-btn" id="lang-btn" aria-label="${escapeHtml(d.langLabel)}">${GLOBE_SVG}<span id="lang-code">${lang.toUpperCase()}</span></button>
+  </div>
+</header>
+<main class="mods-main">
+  <section class="mods-head">
+    <div class="mods-head-top">
+      <div class="mods-title-group">
+        <h1 class="mods-title">Mods</h1>
+        <span class="mods-sub">${escapeHtml(config.serverName)}</span>
+      </div>
+      <span class="ver-chip">${escapeHtml(fabricLabel)}</span>
+    </div>
+    <svg class="katana-rule" viewBox="0 0 76 6" fill="none" aria-hidden="true"><path d="M0 4.8Q36 3.5 68 1.2L76 .2 68 2.6Q36 4.6 0 5.4Z" fill="#C8102E"/></svg>
+  </section>
+  <section class="mods-grid" aria-label="Modpack downloads">
+    <article class="mod-card mod-card--rec">
+      <div class="mod-top">
+        <div class="mod-head">
+          <h2 class="mod-name">Prism / Modrinth</h2>
+          <span class="mod-tag mod-tag--rec" data-i="rc">${escapeHtml(d.modsRecommended)}</span>
+        </div>
+        <p class="mod-note" data-i="pn">${escapeHtml(d.modsPrismNote)}</p>
+      </div>
+      <div class="mod-foot">${mrpackAction}</div>
+    </article>
+    <article class="mod-card">
+      <div class="mod-top">
+        <div class="mod-head">
+          <h2 class="mod-name">SKLauncher / Official</h2>
+          <span class="mod-tag" data-i="ml">${escapeHtml(d.modsManual)}</span>
+        </div>
+        <p class="mod-note" data-i="mn">${escapeHtml(manualNote)}</p>
+      </div>
+      <div class="mod-foot">${zipAction}</div>
+    </article>
+  </section>
+  <div class="mods-strip">
+    <span>Sodium &middot; Lithium &middot; Distant Horizons &middot; Simple Voice Chat &middot; Iris</span>
+    <span class="mods-links">
+      <a href="/status" data-i="ns">${escapeHtml(d.navStatus)}</a>
+      <a href="${discordHref}" rel="noopener noreferrer">${discordLabel}</a>
+    </span>
+  </div>
+</main>
+<footer class="site-footer">
+  <span>mc.dahdor.gg/mods</span>
+  <a href="${discordHref}" rel="noopener noreferrer">${discordLabel}</a>
+</footer>
+<script>(()=>{const S=${initPayload},D=${clientDict},K='dahdor-lang';let L=S.lang;const q=new URLSearchParams(location.search).get('lang');if(!q){try{const v=localStorage.getItem(K);if(v==='en'||v==='es')L=v}catch{}}const $=id=>document.getElementById(id);function A(l){L=l;const c=D[l];document.documentElement.lang=l;document.title=c.t;document.querySelectorAll('[data-i]').forEach(e=>{const k=e.dataset.i;if(k&&c[k])e.textContent=c[k]});$('lang-code').textContent=l.toUpperCase();$('lang-btn').setAttribute('aria-label',c.ll)}if(L!==S.lang)A(L);$('lang-btn').addEventListener('click',e=>{const n=L==='en'?'es':'en';try{localStorage.setItem(K,n)}catch{}A(n);if(e.detail>0)e.currentTarget.blur()})})();</script>
 </body>
 </html>`;
 }

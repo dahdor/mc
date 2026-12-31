@@ -1,6 +1,7 @@
 import { resolveRequestLang } from './i18n.ts';
+import { resolveModFile, scanModsDir } from './mods.ts';
 import type { StatusPoller } from './poller.ts';
-import { FAVICON_SVG, renderLandingHtml, renderStatusHtml } from './render.ts';
+import { FAVICON_SVG, renderLandingHtml, renderModsPage, renderStatusHtml } from './render.ts';
 import type { AppConfig } from './types.ts';
 
 const SSE_HEARTBEAT_MS = 25_000;
@@ -16,7 +17,12 @@ const BASE_SECURITY_HEADERS: Record<string, string> = {
 const HTML_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
-function htmlResponse(html: string, status = 200, headOnly = false): Response {
+function htmlResponse(
+  html: string,
+  status = 200,
+  headOnly = false,
+  extraHeaders?: Record<string, string>,
+): Response {
   return new Response(headOnly ? null : html, {
     status,
     headers: {
@@ -25,6 +31,18 @@ function htmlResponse(html: string, status = 200, headOnly = false): Response {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
       Vary: 'Accept-Language',
+      ...extraHeaders,
+    },
+  });
+}
+
+function notFoundResponse(headOnly: boolean): Response {
+  return new Response(headOnly ? null : 'Not Found\n', {
+    status: 404,
+    headers: {
+      ...BASE_SECURITY_HEADERS,
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store',
     },
   });
 }
@@ -198,6 +216,48 @@ export function createAppHandler(options: HandlerOptions): AppHandler {
       return htmlResponse(html, 200, headOnly);
     }
 
+    if (path === '/mods') {
+      const lang = resolveRequestLang(url, req.headers.get('accept-language'));
+      const artifacts = scanModsDir(config.modsDir);
+      const html = renderModsPage(lang, artifacts, config);
+      return htmlResponse(html, 200, headOnly, {
+        'X-Robots-Tag': 'noindex, nofollow',
+      });
+    }
+
+    if (path.startsWith('/mods/files/')) {
+      const rawName = path.slice('/mods/files/'.length);
+      if (rawName === '' || rawName.includes('/') || rawName.includes('\\')) {
+        return notFoundResponse(headOnly);
+      }
+      let requestedName: string;
+      try {
+        requestedName = decodeURIComponent(rawName);
+      } catch {
+        return notFoundResponse(headOnly);
+      }
+      const resolvedPath = resolveModFile(config.modsDir, requestedName);
+      if (!resolvedPath) {
+        return notFoundResponse(headOnly);
+      }
+      const file = Bun.file(resolvedPath);
+      const contentType = requestedName.endsWith('.mrpack')
+        ? 'application/x-modrinth-modpack+zip'
+        : 'application/zip';
+      const headers: Record<string, string> = {
+        ...BASE_SECURITY_HEADERS,
+        'Content-Type': contentType,
+        'Content-Disposition': `attachment; filename="${requestedName}"`,
+        'X-Robots-Tag': 'noindex, nofollow',
+        'Cache-Control': 'public, max-age=300',
+      };
+      if (headOnly) {
+        headers['Content-Length'] = String(file.size);
+        return new Response(null, { status: 200, headers });
+      }
+      return new Response(file, { status: 200, headers });
+    }
+
     if (path === '/status/events') {
       if (headOnly) {
         return new Response(null, {
@@ -246,14 +306,7 @@ export function createAppHandler(options: HandlerOptions): AppHandler {
       });
     }
 
-    return new Response(headOnly ? null : 'Not Found\n', {
-      status: 404,
-      headers: {
-        ...BASE_SECURITY_HEADERS,
-        'Content-Type': 'text/plain; charset=utf-8',
-        'Cache-Control': 'no-store',
-      },
-    });
+    return notFoundResponse(headOnly);
   };
 
   return {

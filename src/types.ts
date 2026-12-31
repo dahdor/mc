@@ -15,6 +15,18 @@ export interface AppConfig {
   serverName: string;
   fallbackEdition: string;
   maxSseClients: number;
+  modsDir: string | null;
+}
+
+export interface ModArtifact {
+  filename: string;
+  sizeBytes: number;
+  href: string;
+}
+
+export interface ModArtifacts {
+  mrpack: ModArtifact | null;
+  zip: ModArtifact | null;
 }
 
 export interface JavaProbeResult {
