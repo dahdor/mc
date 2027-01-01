@@ -117,6 +117,9 @@ function main(): void {
   }
 
   const config = loadConfig(process.env);
+  if (config.discordWebhookWarning !== null) {
+    console.warn(config.discordWebhookWarning);
+  }
   const store = StatusStore.openInDir(config.dataDir);
   const poller = new StatusPoller(config, store);
   const discordUpdater =

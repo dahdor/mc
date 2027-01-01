@@ -9,6 +9,7 @@ export const DISCORD_COLOR_OFFLINE = 0xc8102e;
 const MIN_RETRY_AFTER_MS = 1_000;
 const MAX_RETRY_AFTER_MS = 120_000;
 const ERROR_BACKOFF_MS = [5_000, 15_000, 30_000, 60_000] as const;
+const CLIENT_ERROR_BACKOFF_MS = [60_000, 300_000, 900_000] as const;
 const DISCORD_WEBHOOK_URL_RE =
   /https?:\/\/[^\s"'`]*discord(?:app)?\.com\/api\/webhooks\/\d+\/[^\s"'`/?#]+/gi;
 
@@ -128,6 +129,10 @@ function clampRetryAfterMs(ms: number): number {
   return Math.min(MAX_RETRY_AFTER_MS, Math.max(MIN_RETRY_AFTER_MS, Math.ceil(ms)));
 }
 
+function discardBody(res: Response): void {
+  void res.body?.cancel().catch(() => {});
+}
+
 async function parseRetryAfterMs(res: Response, nowMs: number): Promise<number | null> {
   const header = res.headers.get('retry-after');
   if (header !== null) {
@@ -135,12 +140,12 @@ async function parseRetryAfterMs(res: Response, nowMs: number): Promise<number |
     if (trimmed !== '') {
       const seconds = Number(trimmed);
       if (Number.isFinite(seconds) && seconds >= 0) {
-        void res.body?.cancel();
+        discardBody(res);
         return clampRetryAfterMs(seconds * 1000);
       }
       const parsedDate = Date.parse(trimmed);
       if (Number.isFinite(parsedDate)) {
-        void res.body?.cancel();
+        discardBody(res);
         return clampRetryAfterMs(parsedDate - nowMs);
       }
     }
@@ -228,9 +233,9 @@ export class DiscordStatusUpdater {
     return false;
   }
 
-  private nextErrorBackoffMs(): number {
-    const idx = Math.min(this.consecutiveFailures, ERROR_BACKOFF_MS.length - 1);
-    const delayMs = ERROR_BACKOFF_MS[idx]!;
+  private nextErrorBackoffMs(schedule: readonly number[] = ERROR_BACKOFF_MS): number {
+    const idx = Math.min(this.consecutiveFailures, schedule.length - 1);
+    const delayMs = schedule[idx]!;
     this.consecutiveFailures += 1;
     return delayMs;
   }
@@ -285,12 +290,12 @@ export class DiscordStatusUpdater {
       });
 
       if (this.stopped) {
-        void res.body?.cancel();
+        discardBody(res);
         return;
       }
 
       if (res.ok) {
-        void res.body?.cancel();
+        discardBody(res);
         const completedAt = this.now();
         this.lastSentKey = key;
         this.lastSentAt = completedAt;
@@ -299,13 +304,17 @@ export class DiscordStatusUpdater {
       } else if (res.status === 429) {
         const failedAt = this.now();
         const retryAfterMs = await parseRetryAfterMs(res, failedAt);
+        if (this.stopped) return;
         const delayMs = retryAfterMs ?? this.nextErrorBackoffMs();
         this.nextAllowedAt = Math.max(this.nextAllowedAt, failedAt + delayMs);
         this.log(`mc: discord webhook rate limited (429), backing off ${delayMs}ms`);
       } else {
-        void res.body?.cancel();
+        discardBody(res);
         const failedAt = this.now();
-        const delayMs = this.nextErrorBackoffMs();
+        const isClientError = res.status >= 400 && res.status < 500;
+        const delayMs = this.nextErrorBackoffMs(
+          isClientError ? CLIENT_ERROR_BACKOFF_MS : ERROR_BACKOFF_MS,
+        );
         this.nextAllowedAt = Math.max(this.nextAllowedAt, failedAt + delayMs);
         this.log(`mc: discord webhook PATCH failed (HTTP ${res.status}), backing off ${delayMs}ms`);
       }

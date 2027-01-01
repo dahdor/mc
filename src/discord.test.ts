@@ -101,13 +101,25 @@ function makeWebhookConfig(overrides: Partial<DiscordWebhookConfig> = {}): Disco
 }
 
 describe('Discord webhook configuration validation', () => {
-  test('is disabled when DISCORD_WEBHOOK_URL or DISCORD_MESSAGE_ID is unset', () => {
-    expect(loadConfig({}).discordWebhook).toBeNull();
-    expect(loadConfig({ DISCORD_WEBHOOK_URL: TEST_WEBHOOK_URL }).discordWebhook).toBeNull();
-    expect(loadConfig({ DISCORD_MESSAGE_ID: TEST_MESSAGE_ID }).discordWebhook).toBeNull();
-    expect(
-      loadConfig({ DISCORD_WEBHOOK_URL: '   ', DISCORD_MESSAGE_ID: '   ' }).discordWebhook,
-    ).toBeNull();
+  test('is disabled when DISCORD_WEBHOOK_URL or DISCORD_MESSAGE_ID is unset and warns when half-configured', () => {
+    const empty = loadConfig({});
+    expect(empty.discordWebhook).toBeNull();
+    expect(empty.discordWebhookWarning).toBeNull();
+
+    const onlyUrl = loadConfig({ DISCORD_WEBHOOK_URL: TEST_WEBHOOK_URL });
+    expect(onlyUrl.discordWebhook).toBeNull();
+    expect(onlyUrl.discordWebhookWarning).not.toBeNull();
+    expect(onlyUrl.discordWebhookWarning).not.toContain(TEST_WEBHOOK_TOKEN);
+    expect(onlyUrl.discordWebhookWarning).not.toContain(TEST_WEBHOOK_URL);
+
+    const onlyMessageId = loadConfig({ DISCORD_MESSAGE_ID: TEST_MESSAGE_ID });
+    expect(onlyMessageId.discordWebhook).toBeNull();
+    expect(onlyMessageId.discordWebhookWarning).not.toBeNull();
+    expect(onlyMessageId.discordWebhookWarning).not.toContain(TEST_MESSAGE_ID);
+
+    const whitespaceOnly = loadConfig({ DISCORD_WEBHOOK_URL: '   ', DISCORD_MESSAGE_ID: '   ' });
+    expect(whitespaceOnly.discordWebhook).toBeNull();
+    expect(whitespaceOnly.discordWebhookWarning).toBeNull();
   });
 
   test('accepts valid webhook config with defaults and custom intervals', () => {
@@ -115,6 +127,7 @@ describe('Discord webhook configuration validation', () => {
       DISCORD_WEBHOOK_URL: TEST_WEBHOOK_URL,
       DISCORD_MESSAGE_ID: TEST_MESSAGE_ID,
     });
+    expect(defaults.discordWebhookWarning).toBeNull();
     expect(defaults.discordWebhook).toEqual({
       webhookUrl: TEST_WEBHOOK_URL,
       messageId: TEST_MESSAGE_ID,
@@ -278,6 +291,56 @@ describe('Discord webhook configuration validation', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test('ignores implicit CREDENTIALS_DIRECTORY fallback when DISCORD_MESSAGE_ID is unset, but fails closed on explicit env vars', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mc-discord-implicit-'));
+    const credFile = join(dir, 'discord_webhook_url');
+
+    try {
+      // Empty or invalid implicit credential file must not crash or warn when feature is disabled.
+      writeFileSync(credFile, '   \n', 'utf8');
+      const withEmptyCred = loadConfig({ CREDENTIALS_DIRECTORY: dir });
+      expect(withEmptyCred.discordWebhook).toBeNull();
+      expect(withEmptyCred.discordWebhookWarning).toBeNull();
+
+      writeFileSync(credFile, 'not-a-valid-webhook-url\n', 'utf8');
+      const withInvalidCred = loadConfig({ CREDENTIALS_DIRECTORY: dir });
+      expect(withInvalidCred.discordWebhook).toBeNull();
+      expect(withInvalidCred.discordWebhookWarning).toBeNull();
+
+      // Explicit DISCORD_WEBHOOK_URL and DISCORD_WEBHOOK_URL_FILE still fail closed without DISCORD_MESSAGE_ID.
+      expect(() =>
+        loadConfig({ DISCORD_WEBHOOK_URL: 'https://evil.example/api/webhooks/1/2' }),
+      ).toThrow();
+      expect(() => loadConfig({ DISCORD_WEBHOOK_URL_FILE: credFile })).toThrow();
+      expect(() =>
+        loadConfig({ DISCORD_WEBHOOK_URL_FILE: join(dir, 'missing-explicit-file') }),
+      ).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('readWebhookUrlFile errors omit cause and never leak tokens embedded in misconfigured file paths', () => {
+    const leakedToken = 'PATH_SECRET_TOKEN_DO_NOT_LEAK_7777';
+    const bogusPath = `https://discord.com/api/webhooks/${TEST_WEBHOOK_ID}/${leakedToken}`;
+
+    let caught: Error | null = null;
+    try {
+      loadConfig({
+        DISCORD_WEBHOOK_URL_FILE: bogusPath,
+        DISCORD_MESSAGE_ID: TEST_MESSAGE_ID,
+      });
+    } catch (err) {
+      caught = err as Error;
+    }
+
+    expect(caught).not.toBeNull();
+    expect(caught!.cause).toBeUndefined();
+    expect(caught!.message).toContain('Failed to read DISCORD_WEBHOOK_URL_FILE');
+    expect(caught!.message).not.toContain(leakedToken);
+    expect(caught!.message).not.toContain(bogusPath);
   });
 });
 
@@ -757,6 +820,79 @@ describe('DiscordStatusUpdater scheduling, coalescing, and resilience', () => {
     expect(scheduler.scheduledDelays[scheduler.scheduledDelays.length - 1]).toBe(5_000);
 
     updater.stop();
+  });
+
+  test('applies dedicated long backoff (60s -> 300s -> 900s) for non-429 4xx responses', async () => {
+    let nowMs = 5_500_000;
+    const scheduler = makeFakeScheduler();
+    const logs: string[] = [];
+    const statuses = [400, 401, 403, 404, 200];
+
+    const updater = new DiscordStatusUpdater(makeWebhookConfig(), {
+      now: () => nowMs,
+      setTimer: scheduler.setTimer,
+      clearTimer: scheduler.clearTimer,
+      log: (msg) => logs.push(msg),
+      fetch: () => Promise.resolve(new Response('client error', { status: statuses.shift()! })),
+    });
+
+    updater.notify(makeStatus({ updatedAt: nowMs }));
+    await updater.whenIdle();
+
+    for (const expectedDelay of [60_000, 300_000, 900_000, 900_000]) {
+      expect(scheduler.scheduledDelays[scheduler.scheduledDelays.length - 1]).toBe(expectedDelay);
+      nowMs += expectedDelay;
+      scheduler.fireNext();
+      await updater.whenIdle();
+    }
+
+    expect(statuses.length).toBe(0);
+    expect(scheduler.pendingCount()).toBe(0);
+    expect(logs.length).toBe(4);
+    for (const entry of logs) {
+      expect(entry).not.toContain(TEST_WEBHOOK_TOKEN);
+      expect(entry).not.toContain(TEST_WEBHOOK_URL);
+    }
+
+    updater.stop();
+  });
+
+  test('stop() during 429 body read exits without logging or scheduling retries', async () => {
+    const nowMs = 6_500_000;
+    const scheduler = makeFakeScheduler();
+    const logs: string[] = [];
+    let releaseJson!: () => void;
+
+    const slow429 = {
+      ok: false,
+      status: 429,
+      headers: new Headers({ 'Content-Type': 'application/json' }),
+      body: null,
+      json: () =>
+        new Promise<{ retry_after: number }>((resolve) => {
+          releaseJson = () => resolve({ retry_after: 5 });
+        }),
+    } as unknown as Response;
+
+    const updater = new DiscordStatusUpdater(makeWebhookConfig(), {
+      now: () => nowMs,
+      setTimer: scheduler.setTimer,
+      clearTimer: scheduler.clearTimer,
+      log: (msg) => logs.push(msg),
+      fetch: () => Promise.resolve(slow429),
+    });
+
+    updater.notify(makeStatus({ updatedAt: nowMs }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    updater.stop();
+    releaseJson();
+    await updater.whenIdle();
+
+    expect(logs).toEqual([]);
+    expect(scheduler.pendingCount()).toBe(0);
+    expect(scheduler.scheduledDelays).toEqual([]);
   });
 
   test('stop() aborts in-flight requests, clears pending timers, and ignores further notifications', async () => {

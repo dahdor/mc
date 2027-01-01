@@ -24,6 +24,7 @@ export interface AppConfig {
   maxSseClients: number;
   modsDir: string | null;
   discordWebhook: DiscordWebhookConfig | null;
+  discordWebhookWarning: string | null;
 }
 
 export interface ModArtifact {

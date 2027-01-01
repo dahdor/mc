@@ -90,24 +90,24 @@ function validateDiscordWebhookUrl(raw: string, source: string): string {
 }
 
 function readWebhookUrlFile(filePath: string, source: string, optional: boolean): string | null {
-  let content: string;
+  let content: string | null = null;
+  let readErrorCode: string | null = null;
   try {
     content = readFileSync(filePath, 'utf8');
   } catch (err) {
-    if (
-      optional &&
-      typeof err === 'object' &&
-      err !== null &&
-      'code' in err &&
-      (err as { code?: unknown }).code === 'ENOENT'
-    ) {
-      return null;
-    }
     const code =
       typeof err === 'object' && err !== null && 'code' in err
         ? String((err as { code?: unknown }).code)
         : 'READ_ERROR';
-    throw new Error(`Failed to read ${source} (${code})`, { cause: err });
+    if (optional && code === 'ENOENT') {
+      return null;
+    }
+    readErrorCode = code;
+  }
+
+  if (readErrorCode !== null || content === null) {
+    // Intentionally omit `cause` so a raw misconfigured path containing a webhook token cannot leak.
+    throw new Error(`Failed to read ${source} (${readErrorCode ?? 'READ_ERROR'})`);
   }
 
   const trimmed = content.trim();
@@ -117,7 +117,10 @@ function readWebhookUrlFile(filePath: string, source: string, optional: boolean)
   return validateDiscordWebhookUrl(trimmed, source);
 }
 
-function loadDiscordWebhookUrl(env: Record<string, string | undefined>): string | null {
+function loadDiscordWebhookUrl(
+  env: Record<string, string | undefined>,
+  allowCredentialsFallback: boolean,
+): string | null {
   const direct = parseOptionalString(env, 'DISCORD_WEBHOOK_URL');
   if (direct !== null) {
     return validateDiscordWebhookUrl(direct, 'DISCORD_WEBHOOK_URL');
@@ -128,13 +131,15 @@ function loadDiscordWebhookUrl(env: Record<string, string | undefined>): string 
     return readWebhookUrlFile(explicitFile, 'DISCORD_WEBHOOK_URL_FILE', false);
   }
 
-  const credentialsDir = parseOptionalString(env, 'CREDENTIALS_DIRECTORY');
-  if (credentialsDir !== null) {
-    return readWebhookUrlFile(
-      join(credentialsDir, 'discord_webhook_url'),
-      'CREDENTIALS_DIRECTORY/discord_webhook_url',
-      true,
-    );
+  if (allowCredentialsFallback) {
+    const credentialsDir = parseOptionalString(env, 'CREDENTIALS_DIRECTORY');
+    if (credentialsDir !== null) {
+      return readWebhookUrlFile(
+        join(credentialsDir, 'discord_webhook_url'),
+        'CREDENTIALS_DIRECTORY/discord_webhook_url',
+        true,
+      );
+    }
   }
 
   return null;
@@ -162,8 +167,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     );
   }
 
-  const discordWebhookUrl = loadDiscordWebhookUrl(env);
   const discordMessageId = parseDiscordSnowflake(env, 'DISCORD_MESSAGE_ID');
+  const discordWebhookUrl = loadDiscordWebhookUrl(env, discordMessageId !== null);
   const discordHeartbeatMs = parseIntInRange(env, 'DISCORD_HEARTBEAT_MS', 60_000, 1_000, 3_600_000);
   const discordMinIntervalMs = parseIntInRange(
     env,
@@ -189,6 +194,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         }
       : null;
 
+  const discordWebhookWarning: string | null =
+    discordWebhookUrl !== null && discordMessageId === null
+      ? 'mc: Discord webhook URL is configured without DISCORD_MESSAGE_ID; Discord status updates disabled'
+      : discordWebhookUrl === null && discordMessageId !== null
+        ? 'mc: DISCORD_MESSAGE_ID is configured without a Discord webhook URL; Discord status updates disabled'
+        : null;
+
   return {
     listenHost: parseString(env, 'LISTEN_HOST', '127.0.0.1'),
     listenPort: parseIntInRange(env, 'LISTEN_PORT', 8080, 0, 65_535),
@@ -204,5 +216,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     maxSseClients: parseIntInRange(env, 'MAX_SSE_CLIENTS', 256, 1, 4_096),
     modsDir: parseOptionalString(env, 'MODS_DIR'),
     discordWebhook,
+    discordWebhookWarning,
   };
 }
