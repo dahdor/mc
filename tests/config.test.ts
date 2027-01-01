@@ -18,6 +18,7 @@ describe('loadConfig', () => {
     expect(cfg.fallbackEdition).toBe('Java 26.4.1');
     expect(cfg.maxSseClients).toBe(256);
     expect(cfg.modsDir).toBeNull();
+    expect(cfg.discordWebhook).toBeNull();
   });
 
   test('parses valid overrides', () => {
