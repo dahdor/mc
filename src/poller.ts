@@ -16,6 +16,7 @@ export interface ProbeFunctions {
 }
 
 export type StatusListener = (status: PublicStatus, payloadJson: string) => void;
+export type ProbeListener = (status: PublicStatus) => void;
 
 export function statusFingerprint(status: PublicStatus): string {
   return JSON.stringify({
@@ -45,6 +46,7 @@ export class StatusPoller {
   private readonly store: StatusStore;
   private readonly probes: ProbeFunctions;
   private readonly listeners = new Set<StatusListener>();
+  private readonly probeListeners = new Set<ProbeListener>();
   private latestStatus: PublicStatus;
   private latestJson: string;
   private lastFingerprint: string;
@@ -85,6 +87,13 @@ export class StatusPoller {
     };
   }
 
+  onProbe(listener: ProbeListener): () => void {
+    this.probeListeners.add(listener);
+    return () => {
+      this.probeListeners.delete(listener);
+    };
+  }
+
   start(): void {
     if (this.running) return;
     this.running = true;
@@ -98,6 +107,7 @@ export class StatusPoller {
       this.timer = null;
     }
     this.listeners.clear();
+    this.probeListeners.clear();
   }
 
   private async tick(): Promise<void> {
@@ -157,6 +167,14 @@ export class StatusPoller {
 
       this.latestStatus = nextStatus;
       this.latestJson = nextJson;
+
+      for (const listener of this.probeListeners) {
+        try {
+          listener(nextStatus);
+        } catch {
+          // Isolate broken probe listeners.
+        }
+      }
 
       if (nextFingerprint !== this.lastFingerprint) {
         this.lastFingerprint = nextFingerprint;

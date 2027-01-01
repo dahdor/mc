@@ -2,6 +2,13 @@ export type Lang = 'en' | 'es';
 export type OverallState = 'online' | 'degraded' | 'offline';
 export type BucketState = 'up' | 'degraded' | 'down' | 'unknown';
 
+export interface DiscordWebhookConfig {
+  webhookUrl: string;
+  messageId: string;
+  heartbeatMs: number;
+  minIntervalMs: number;
+}
+
 export interface AppConfig {
   listenHost: string;
   listenPort: number;
@@ -16,6 +23,7 @@ export interface AppConfig {
   fallbackEdition: string;
   maxSseClients: number;
   modsDir: string | null;
+  discordWebhook: DiscordWebhookConfig | null;
 }
 
 export interface ModArtifact {

@@ -1,4 +1,5 @@
 import { loadConfig } from './config.ts';
+import { buildDiscordPayload, DiscordStatusUpdater } from './discord.ts';
 import { StatusPoller } from './poller.ts';
 import { buildRakNetPing, parseRakNetPong, RAKNET_MAGIC } from './probe/bedrock.ts';
 import {
@@ -98,6 +99,11 @@ export function runSelfCheck(env: Record<string, string | undefined> = process.e
     if (!FAVICON_SVG.includes('<svg')) {
       throw new Error('Self-check failed: favicon SVG missing');
     }
+
+    const discordPayload = JSON.stringify(buildDiscordPayload(status));
+    if (discordPayload.includes(config.mcHost) || discordPayload.includes('SecretPlayer')) {
+      throw new Error('Self-check failed: Discord payload privacy invariant violated');
+    }
   } finally {
     store.close();
   }
@@ -113,6 +119,11 @@ function main(): void {
   const config = loadConfig(process.env);
   const store = StatusStore.openInDir(config.dataDir);
   const poller = new StatusPoller(config, store);
+  const discordUpdater =
+    config.discordWebhook !== null ? new DiscordStatusUpdater(config.discordWebhook) : null;
+  if (discordUpdater !== null) {
+    poller.onProbe((status) => discordUpdater.notify(status));
+  }
   poller.start();
 
   const handle = startServer({ config, poller });
@@ -122,6 +133,7 @@ function main(): void {
   const shutdown = (): void => {
     if (shuttingDown) return;
     shuttingDown = true;
+    discordUpdater?.stop();
     poller.stop();
     handle.stop();
     store.close();

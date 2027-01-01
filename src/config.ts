@@ -1,4 +1,11 @@
-import type { AppConfig } from './types.ts';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import type { AppConfig, DiscordWebhookConfig } from './types.ts';
+
+const DISCORD_SNOWFLAKE_RE = /^\d{17,20}$/;
+const DISCORD_WEBHOOK_RE =
+  /^https:\/\/discord\.com\/api\/webhooks\/(\d{17,20})\/([A-Za-z0-9_-]{1,256})$/;
 
 function parseString(
   env: Record<string, string | undefined>,
@@ -53,6 +60,98 @@ function parseHttpUrl(
   return parsed.toString().replace(/\/$/, '') === raw ? raw : parsed.href;
 }
 
+function validateDiscordWebhookUrl(raw: string, source: string): string {
+  const match = DISCORD_WEBHOOK_RE.exec(raw);
+  if (!match) {
+    throw new Error(`Invalid ${source}: expected https://discord.com/api/webhooks/<id>/<token>`);
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`Invalid ${source}: expected https://discord.com/api/webhooks/<id>/<token>`);
+  }
+
+  const expectedPath = `/api/webhooks/${match[1]}/${match[2]}`;
+  if (
+    parsed.origin !== 'https://discord.com' ||
+    parsed.pathname !== expectedPath ||
+    parsed.search !== '' ||
+    parsed.hash !== '' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.port !== ''
+  ) {
+    throw new Error(`Invalid ${source}: expected https://discord.com/api/webhooks/<id>/<token>`);
+  }
+
+  return raw;
+}
+
+function readWebhookUrlFile(filePath: string, source: string, optional: boolean): string | null {
+  let content: string;
+  try {
+    content = readFileSync(filePath, 'utf8');
+  } catch (err) {
+    if (
+      optional &&
+      typeof err === 'object' &&
+      err !== null &&
+      'code' in err &&
+      (err as { code?: unknown }).code === 'ENOENT'
+    ) {
+      return null;
+    }
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : 'READ_ERROR';
+    throw new Error(`Failed to read ${source} (${code})`, { cause: err });
+  }
+
+  const trimmed = content.trim();
+  if (trimmed === '') {
+    throw new Error(`Invalid ${source}: expected https://discord.com/api/webhooks/<id>/<token>`);
+  }
+  return validateDiscordWebhookUrl(trimmed, source);
+}
+
+function loadDiscordWebhookUrl(env: Record<string, string | undefined>): string | null {
+  const direct = parseOptionalString(env, 'DISCORD_WEBHOOK_URL');
+  if (direct !== null) {
+    return validateDiscordWebhookUrl(direct, 'DISCORD_WEBHOOK_URL');
+  }
+
+  const explicitFile = parseOptionalString(env, 'DISCORD_WEBHOOK_URL_FILE');
+  if (explicitFile !== null) {
+    return readWebhookUrlFile(explicitFile, 'DISCORD_WEBHOOK_URL_FILE', false);
+  }
+
+  const credentialsDir = parseOptionalString(env, 'CREDENTIALS_DIRECTORY');
+  if (credentialsDir !== null) {
+    return readWebhookUrlFile(
+      join(credentialsDir, 'discord_webhook_url'),
+      'CREDENTIALS_DIRECTORY/discord_webhook_url',
+      true,
+    );
+  }
+
+  return null;
+}
+
+function parseDiscordSnowflake(
+  env: Record<string, string | undefined>,
+  key: string,
+): string | null {
+  const raw = parseOptionalString(env, key);
+  if (raw === null) return null;
+  if (!DISCORD_SNOWFLAKE_RE.test(raw)) {
+    throw new Error(`Invalid ${key}: expected a 17-20 digit Discord snowflake`);
+  }
+  return raw;
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): AppConfig {
   const probeIntervalMs = parseIntInRange(env, 'PROBE_INTERVAL_MS', 10_000, 500, 3_600_000);
   const probeTimeoutMs = parseIntInRange(env, 'PROBE_TIMEOUT_MS', 2_500, 100, 60_000);
@@ -62,6 +161,33 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       `PROBE_TIMEOUT_MS (${probeTimeoutMs}) must not exceed PROBE_INTERVAL_MS (${probeIntervalMs})`,
     );
   }
+
+  const discordWebhookUrl = loadDiscordWebhookUrl(env);
+  const discordMessageId = parseDiscordSnowflake(env, 'DISCORD_MESSAGE_ID');
+  const discordHeartbeatMs = parseIntInRange(env, 'DISCORD_HEARTBEAT_MS', 60_000, 1_000, 3_600_000);
+  const discordMinIntervalMs = parseIntInRange(
+    env,
+    'DISCORD_MIN_INTERVAL_MS',
+    5_000,
+    1_000,
+    3_600_000,
+  );
+
+  if (discordMinIntervalMs > discordHeartbeatMs) {
+    throw new Error(
+      `DISCORD_MIN_INTERVAL_MS (${discordMinIntervalMs}) must not exceed DISCORD_HEARTBEAT_MS (${discordHeartbeatMs})`,
+    );
+  }
+
+  const discordWebhook: DiscordWebhookConfig | null =
+    discordWebhookUrl !== null && discordMessageId !== null
+      ? {
+          webhookUrl: discordWebhookUrl,
+          messageId: discordMessageId,
+          heartbeatMs: discordHeartbeatMs,
+          minIntervalMs: discordMinIntervalMs,
+        }
+      : null;
 
   return {
     listenHost: parseString(env, 'LISTEN_HOST', '127.0.0.1'),
@@ -77,5 +203,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     fallbackEdition: parseString(env, 'FALLBACK_EDITION', 'Java 26.4.1'),
     maxSseClients: parseIntInRange(env, 'MAX_SSE_CLIENTS', 256, 1, 4_096),
     modsDir: parseOptionalString(env, 'MODS_DIR'),
+    discordWebhook,
   };
 }
